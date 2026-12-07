@@ -19,6 +19,9 @@ button:disabled{opacity:.5;cursor:wait}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .bar{display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap}
 #estado{color:var(--mute)}
+select,input[type=number]{font:inherit;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+input[type=number]{width:90px}
+.sep{margin:22px 0 0;font-size:.9rem;color:var(--mute)}
 .q{margin-top:18px}
 .q h3{margin:0 0 8px;font-size:.95rem}
 .opts{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px}
@@ -46,23 +49,36 @@ a{color:var(--acc)}
     <button id="csv" class="alt" disabled>Descargar CSV</button>
     <span id="estado" role="status"></span>
   </div>
+  <p class="sep">O trae todos los animes de una temporada:</p>
+  <div class="bar">
+    <select id="temporada" aria-label="Temporada">
+      <option value="WINTER">Invierno</option><option value="SPRING">Primavera</option>
+      <option value="SUMMER">Verano</option><option value="FALL">Otoño</option>
+    </select>
+    <input type="number" id="anio" min="1960" max="2100" aria-label="Año">
+    <select id="fmt" aria-label="Formato">
+      <option value="TV">Solo series de TV</option><option value="">Todos los formatos</option>
+    </select>
+    <button id="traer">Traer temporada</button>
+  </div>
   <section id="coincidencias"></section>
   <section id="resultado" hidden>
     <h2>Tabla final</h2>
     <div class="wrap"><table>
-      <thead><tr><th>Portada</th><th>Nombre</th><th>Fecha de lanzamiento</th><th>Formato</th><th>Ficha</th></tr></thead>
+      <thead><tr><th>Portada</th><th>Nombre</th><th>Fecha de lanzamiento</th><th>Formato</th><th>Episodios</th><th>Ficha</th></tr></thead>
       <tbody id="filas"></tbody>
     </table></div>
   </section>
 </main>
 <script>
 const API = "https://graphql.anilist.co";
-const CAMPOS = `id siteUrl format status season seasonYear
+const CAMPOS = `id siteUrl format status episodes season seasonYear
   title{romaji english native} startDate{year month day} coverImage{large medium}`;
 const Q_BUSCAR = `query($s:String){Page(perPage:5){media(search:$s,type:ANIME,sort:SEARCH_MATCH){${CAMPOS}}}}`;
 const Q_ID = `query($id:Int){Media(id:$id,type:ANIME){${CAMPOS}}}`;
 
 const $ = id => document.getElementById(id);
+let modo = "nombres";
 const items = [];   // {texto, opciones:[], elegido:int, error}
 
 const MESES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
@@ -75,6 +91,10 @@ function fecha(d){
 function nombre(m){ return m.title.english || m.title.romaji || m.title.native; }
 const FORMATOS = {TV:"TV",TV_SHORT:"TV corto",MOVIE:"Película",SPECIAL:"Especial",OVA:"OVA",ONA:"ONA",MUSIC:"Música"};
 const formato = m => FORMATOS[m.format] || m.format || "—";
+function episodios(m){
+  if(m.episodes) return String(m.episodes);
+  return m.status === "RELEASING" ? "En emisión, sin total" : "Por confirmar";
+}
 
 async function consulta(query, variables){
   for(let intento=0; intento<3; intento++){
@@ -90,7 +110,7 @@ async function consulta(query, variables){
 async function buscar(){
   const lineas = $("lista").value.split("\n").map(s=>s.trim()).filter(Boolean);
   if(!lineas.length){ $("estado").textContent="Escribe al menos un nombre."; return; }
-  $("buscar").disabled = true; items.length = 0;
+  modo = "nombres"; $("buscar").disabled = true; $("traer").disabled = true; items.length = 0;
   for(let i=0;i<lineas.length;i++){
     $("estado").textContent = `Buscando ${i+1} de ${lineas.length}…`;
     const texto = lineas[i], it = {texto, opciones:[], elegido:0};
@@ -106,11 +126,12 @@ async function buscar(){
     await new Promise(ok=>setTimeout(ok,700));
   }
   $("estado").textContent = "Listo. Elige la coincidencia correcta si hace falta.";
-  $("buscar").disabled = false;
+  $("buscar").disabled = false; $("traer").disabled = false;
 }
 
 function pintar(){
   const cont = $("coincidencias"); cont.replaceChildren();
+  if(modo === "temporada"){ tabla(); return; }
   items.forEach((it,i)=>{
     const q = document.createElement("div"); q.className="q";
     const h = document.createElement("h3"); h.textContent = `“${it.texto}”`; q.append(h);
@@ -152,6 +173,7 @@ function tabla(){
     if(m.title.romaji && m.title.romaji!==nombre(m)){ const s=document.createElement("div"); s.style.cssText="color:var(--mute);font-size:.8rem"; s.textContent=m.title.romaji; n.append(s); }
     td().textContent = fecha(m.startDate);
     td().textContent = formato(m);
+    td().textContent = episodios(m);
     const a = document.createElement("a"); a.href=m.siteUrl; a.target="_blank"; a.rel="noopener"; a.textContent="Ver en AniList";
     td().append(a);
     tb.append(tr);
@@ -168,14 +190,43 @@ $("copiar").onclick = async ()=>{
 
 $("csv").onclick = ()=>{
   const esc = v => `"${String(v).replace(/"/g,'""')}"`;
-  const filas = [["Nombre","Fecha de lanzamiento","Formato","Portada","Ficha"].map(esc).join(",")]
-    .concat(elegidos().map(m=>[nombre(m),fecha(m.startDate),formato(m),m.coverImage.large,m.siteUrl].map(esc).join(",")));
+  const filas = [["Nombre","Fecha de lanzamiento","Formato","Episodios","Portada","Ficha"].map(esc).join(",")]
+    .concat(elegidos().map(m=>[nombre(m),fecha(m.startDate),formato(m),episodios(m),m.coverImage.large,m.siteUrl].map(esc).join(",")));
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["\ufeff"+filas.join("\n")],{type:"text/csv;charset=utf-8"}));
   a.download = "animes.csv"; a.click(); URL.revokeObjectURL(a.href);
 };
 
+const Q_TEMP = `query($s:MediaSeason,$y:Int,$p:Int,$f:[MediaFormat]){Page(page:$p,perPage:50){pageInfo{hasNextPage}media(season:$s,seasonYear:$y,type:ANIME,format_in:$f,sort:POPULARITY_DESC){${CAMPOS}}}}`;
+
+async function traerTemporada(){
+  const s = $("temporada").value, y = Number($("anio").value), f = $("fmt").value;
+  if(!y){ $("estado").textContent = "Escribe el año."; return; }
+  modo = "temporada"; items.length = 0; pintar();
+  $("buscar").disabled = true; $("traer").disabled = true;
+  try{
+    for(let p=1; p<=6; p++){
+      $("estado").textContent = `Trayendo página ${p}… (${items.length} animes)`;
+      const d = await consulta(Q_TEMP,{s,y,p,f:f?[f]:null});
+      d.Page.media.forEach(m=>items.push({texto:nombre(m),opciones:[m],elegido:0}));
+      tabla();
+      if(!d.Page.pageInfo.hasNextPage) break;
+      await new Promise(ok=>setTimeout(ok,700));
+    }
+    $("estado").textContent = items.length ? `Listo: ${items.length} animes, ordenados por popularidad.` : "No hay resultados para esa temporada.";
+  }catch(e){ $("estado").textContent = "Error: "+e.message; }
+  $("buscar").disabled = false; $("traer").disabled = false;
+}
+
+// Valores iniciales: la próxima temporada respecto a hoy
+(()=>{
+  const hoy = new Date(), q = Math.floor(hoy.getMonth()/3);   // 0=invierno … 3=otoño
+  $("temporada").selectedIndex = (q+1)%4;
+  $("anio").value = hoy.getFullYear() + (q===3 ? 1 : 0);
+})();
+
 $("buscar").onclick = buscar;
+$("traer").onclick = traerTemporada;
 </script>
 </body>
 </html>
